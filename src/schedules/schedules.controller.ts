@@ -20,9 +20,8 @@ import {
   ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Roles } from '../auth/decorators/roles.decorator';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Role } from '../users/entities/user.entity';
+import { RequireView } from '../auth/decorators/require-view.decorator';
+import { ViewAccessGuard } from '../auth/guards/view-access.guard';
 import {
   CreateScheduleDto,
   ListSchedulesQueryDto,
@@ -38,13 +37,14 @@ const actorOf = (req: AuthenticatedRequest) => req.user?.userId ?? null;
 
 @ApiTags('schedules')
 @ApiBearerAuth()
-@ApiForbiddenResponse({ description: 'Requiere rol admin o super_admin' })
-@Roles(Role.SUPER_ADMIN, Role.ADMIN)
-@UseGuards(RolesGuard)
+@ApiForbiddenResponse({ description: 'Requiere la vista master-schedule' })
+@RequireView('master-schedule')
+@UseGuards(ViewAccessGuard)
 @Controller('users/:userId/schedules')
 export class SchedulesController {
   constructor(private readonly service: SchedulesService) {}
 
+  @RequireView('master-schedule', 'users')
   @Get()
   @ApiOkResponse({ type: EmployeeSchedule, isArray: true })
   @ApiNotFoundResponse({ description: 'Usuario no encontrado' })
@@ -55,6 +55,7 @@ export class SchedulesController {
     return this.service.list(userId, query);
   }
 
+  @RequireView('master-schedule', 'users')
   @Get('history')
   @ApiOkResponse({ description: 'Bitácora de cambios, más reciente primero' })
   history(

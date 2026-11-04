@@ -4,6 +4,7 @@ import { RemoteClockService } from './remote-clock.service';
 function build(opts: {
   external?: string | null;
   linked?: boolean;
+  useExternal?: boolean;
   presence?: { deviceId: string; onShift: boolean; connectedAt: number } | null;
   ack?: { delivered: boolean; response?: any };
 }) {
@@ -11,7 +12,9 @@ function build(opts: {
     findOne: jest.fn(async () => ({
       id: 'u1',
       profile: {
-        external_employee_number: opts.external === undefined ? 'EXT-1' : opts.external,
+        external_employee_number: opts.external === undefined ? 'NIO-1' : opts.external,
+        employee_number: 'NIO-1',
+        use_external_ar: opts.useExternal ?? false,
         activity_linked: opts.linked ?? true,
       },
     })),
@@ -40,7 +43,7 @@ async function codeOf(p: Promise<unknown>): Promise<string | undefined> {
 describe('RemoteClockService.request', () => {
   it('409 NOT_LINKED y no envía nada a la app si el usuario está en modo independiente (NIO | AR)', async () => {
     const { service, registry } = build({ presence, linked: false });
-    expect(await codeOf(service.request('u1', 'EXT-1', 'CLOCK_IN'))).toBe('NOT_LINKED');
+    expect(await codeOf(service.request('u1', 'NIO-1', 'CLOCK_IN'))).toBe('NOT_LINKED');
     expect(registry.requestAck).not.toHaveBeenCalled();
   });
 
@@ -50,19 +53,25 @@ describe('RemoteClockService.request', () => {
     expect(registry.requestAck).not.toHaveBeenCalled();
   });
 
-  it('403 NO_EXTERNAL_NUMBER si el perfil no tiene externo', async () => {
-    const { service } = build({ presence, external: null });
-    expect(await codeOf(service.request('u1', 'EXT-1', 'CLOCK_IN'))).toBe('NO_EXTERNAL_NUMBER');
+  it('valida contra el employee_number del NIO (sin distinguir mayúsculas ni espacios)', async () => {
+    const { service } = build({ presence });
+    expect((await service.request('u1', ' nio-1 ', 'CLOCK_IN')).ok).toBe(true);
+  });
+
+  it('409 EXTERNAL_AR_ACTIVE: con el AR externo el AR del NIO no manda clocks', async () => {
+    const { service, registry } = build({ presence, useExternal: true });
+    expect(await codeOf(service.request('u1', 'NIO-1', 'CLOCK_IN'))).toBe('EXTERNAL_AR_ACTIVE');
+    expect(registry.requestAck).not.toHaveBeenCalled();
   });
 
   it('409 DEVICE_UNAVAILABLE si no hay socket', async () => {
     const { service } = build({ presence: null });
-    expect(await codeOf(service.request('u1', 'EXT-1', 'CLOCK_IN'))).toBe('DEVICE_UNAVAILABLE');
+    expect(await codeOf(service.request('u1', 'NIO-1', 'CLOCK_IN'))).toBe('DEVICE_UNAVAILABLE');
   });
 
   it('409 DEVICE_UNAVAILABLE si el socket no confirma (ack timeout)', async () => {
     const { service } = build({ presence, ack: { delivered: false } });
-    expect(await codeOf(service.request('u1', 'EXT-1', 'CLOCK_OUT'))).toBe('DEVICE_UNAVAILABLE');
+    expect(await codeOf(service.request('u1', 'NIO-1', 'CLOCK_OUT'))).toBe('DEVICE_UNAVAILABLE');
   });
 
   it('propaga el código de rechazo de la app', async () => {
@@ -70,12 +79,12 @@ describe('RemoteClockService.request', () => {
       presence,
       ack: { delivered: true, response: { ok: false, code: 'BUSY', message: 'cooldown' } },
     });
-    expect(await codeOf(service.request('u1', 'EXT-1', 'CLOCK_IN'))).toBe('BUSY');
+    expect(await codeOf(service.request('u1', 'NIO-1', 'CLOCK_IN'))).toBe('BUSY');
   });
 
-  it('ok: compara el externo sin importar mayúsculas y envía el comando con source ACTIVITY_REPORT', async () => {
+  it('ok: compara el número del NIO sin importar mayúsculas y envía el comando con source ACTIVITY_REPORT', async () => {
     const { service, registry } = build({ presence });
-    const res = await service.request('u1', ' ext-1 ', 'CLOCK_IN');
+    const res = await service.request('u1', ' nio-1 ', 'CLOCK_IN');
     expect(res).toMatchObject({ ok: true, action: 'CLOCK_IN', recordId: 7, alreadyInState: false });
     expect(registry.requestAck).toHaveBeenCalledWith(
       'd1',
@@ -91,9 +100,9 @@ describe('RemoteClockService.request', () => {
     (registry.requestAck as jest.Mock).mockImplementationOnce(
       () => new Promise((r) => (release = r)),
     );
-    const first = service.request('u1', 'EXT-1', 'CLOCK_IN');
+    const first = service.request('u1', 'NIO-1', 'CLOCK_IN');
     await new Promise((r) => setImmediate(r));
-    expect(await codeOf(service.request('u1', 'EXT-1', 'CLOCK_IN'))).toBe('COMMAND_IN_PROGRESS');
+    expect(await codeOf(service.request('u1', 'NIO-1', 'CLOCK_IN'))).toBe('COMMAND_IN_PROGRESS');
     release({ delivered: true, response: { ok: true } });
     await first;
   });
@@ -111,7 +120,7 @@ describe('RemoteClockService.status', () => {
 describe('RemoteClockService: lunch y comandos de admin', () => {
   it('LUNCH_IN viaja a la app como cualquier otro comando (source ACTIVITY_REPORT)', async () => {
     const { service, registry } = build({ presence });
-    const res = await service.request('u1', 'EXT-1', 'LUNCH_IN');
+    const res = await service.request('u1', 'NIO-1', 'LUNCH_IN');
     expect(res).toMatchObject({ ok: true, action: 'LUNCH_IN', recordId: 7 });
     expect(registry.requestAck).toHaveBeenCalledWith(
       'd1',
@@ -123,7 +132,7 @@ describe('RemoteClockService: lunch y comandos de admin', () => {
 
   it('LUNCH_IN en modo independiente: 409 NOT_LINKED (el lunch no toca el NIO)', async () => {
     const { service, registry } = build({ presence, linked: false });
-    expect(await codeOf(service.request('u1', 'EXT-1', 'LUNCH_IN'))).toBe('NOT_LINKED');
+    expect(await codeOf(service.request('u1', 'NIO-1', 'LUNCH_IN'))).toBe('NOT_LINKED');
     expect(registry.requestAck).not.toHaveBeenCalled();
   });
 
@@ -148,6 +157,94 @@ describe('RemoteClockService: lunch y comandos de admin', () => {
     ).resolves.toEqual({ ok: false, recordId: null });
     await expect(
       build({ presence, ack: { delivered: true, response: { ok: false, code: 'NOT_ON_LUNCH' } } }).service.requestForcedLunchBack('NIO-1'),
+    ).resolves.toEqual({ ok: false, recordId: null });
+  });
+
+  it('BRB_IN / BRB_OUT viajan a la app como cualquier otro comando (source ACTIVITY_REPORT)', async () => {
+    for (const action of ['BRB_IN', 'BRB_OUT'] as const) {
+      const { service, registry } = build({ presence });
+      const res = await service.request('u1', 'NIO-1', action);
+      expect(res).toMatchObject({ ok: true, action, recordId: 7 });
+      expect(registry.requestAck).toHaveBeenCalledWith(
+        'd1',
+        'clock:command',
+        expect.objectContaining({ action, source: 'ACTIVITY_REPORT' }),
+        15000,
+      );
+    }
+  });
+
+  it('BRB_IN en modo independiente: 409 NOT_LINKED (el BRB no toca el NIO)', async () => {
+    const { service, registry } = build({ presence, linked: false });
+    expect(await codeOf(service.request('u1', 'NIO-1', 'BRB_IN'))).toBe('NOT_LINKED');
+    expect(registry.requestAck).not.toHaveBeenCalled();
+  });
+
+  it('requestForcedBrbBack: ok con el recordId de la app, source ADMIN_FORCE y BRB_OUT', async () => {
+    const { service, registry } = build({ presence });
+    await expect(service.requestForcedBrbBack('NIO-1')).resolves.toEqual({ ok: true, recordId: 7 });
+    expect(registry.requestAck).toHaveBeenCalledWith(
+      'd1',
+      'clock:command',
+      expect.objectContaining({ action: 'BRB_OUT', source: 'ADMIN_FORCE' }),
+      15000,
+    );
+  });
+
+  it('requestForcedBrbBack: sin socket, sin ack o rechazo → ok:false y nunca lanza', async () => {
+    await expect(build({ presence: null }).service.requestForcedBrbBack('NIO-1')).resolves.toEqual({
+      ok: false,
+      recordId: null,
+    });
+    await expect(
+      build({ presence, ack: { delivered: false } }).service.requestForcedBrbBack('NIO-1'),
+    ).resolves.toEqual({ ok: false, recordId: null });
+    await expect(
+      build({ presence, ack: { delivered: true, response: { ok: false, code: 'NOT_ON_BRB' } } }).service.requestForcedBrbBack('NIO-1'),
+    ).resolves.toEqual({ ok: false, recordId: null });
+  });
+
+  it('BIO_IN / BIO_OUT viajan a la app como cualquier otro comando (source ACTIVITY_REPORT)', async () => {
+    for (const action of ['BIO_IN', 'BIO_OUT'] as const) {
+      const { service, registry } = build({ presence });
+      const res = await service.request('u1', 'NIO-1', action);
+      expect(res).toMatchObject({ ok: true, action, recordId: 7 });
+      expect(registry.requestAck).toHaveBeenCalledWith(
+        'd1',
+        'clock:command',
+        expect.objectContaining({ action, source: 'ACTIVITY_REPORT' }),
+        15000,
+      );
+    }
+  });
+
+  it('BIO_IN en modo independiente: 409 NOT_LINKED (el bio break no toca el NIO)', async () => {
+    const { service, registry } = build({ presence, linked: false });
+    expect(await codeOf(service.request('u1', 'NIO-1', 'BIO_IN'))).toBe('NOT_LINKED');
+    expect(registry.requestAck).not.toHaveBeenCalled();
+  });
+
+  it('requestForcedBioBack: ok con el recordId de la app, source ADMIN_FORCE y BIO_OUT', async () => {
+    const { service, registry } = build({ presence });
+    await expect(service.requestForcedBioBack('NIO-1')).resolves.toEqual({ ok: true, recordId: 7 });
+    expect(registry.requestAck).toHaveBeenCalledWith(
+      'd1',
+      'clock:command',
+      expect.objectContaining({ action: 'BIO_OUT', source: 'ADMIN_FORCE' }),
+      15000,
+    );
+  });
+
+  it('requestForcedBioBack: sin socket, sin ack o rechazo → ok:false y nunca lanza', async () => {
+    await expect(build({ presence: null }).service.requestForcedBioBack('NIO-1')).resolves.toEqual({
+      ok: false,
+      recordId: null,
+    });
+    await expect(
+      build({ presence, ack: { delivered: false } }).service.requestForcedBioBack('NIO-1'),
+    ).resolves.toEqual({ ok: false, recordId: null });
+    await expect(
+      build({ presence, ack: { delivered: true, response: { ok: false, code: 'NOT_ON_BIO' } } }).service.requestForcedBioBack('NIO-1'),
     ).resolves.toEqual({ ok: false, recordId: null });
   });
 

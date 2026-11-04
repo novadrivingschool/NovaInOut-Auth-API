@@ -332,6 +332,100 @@ describe('UsersService', () => {
       });
     });
 
+    describe('use_external_ar (AR con número externo)', () => {
+      const withNio = () => makeUser({ profile: makeProfile({ employee_number: 'NIOMT123456' }) });
+
+      it('BadRequest al activarlo sin número externo', async () => {
+        repo.findOne.mockResolvedValue(withNio());
+        await expect(service.update('u1', { profile: { use_external_ar: true } } as any))
+          .rejects.toBeInstanceOf(BadRequestException);
+        expect(repo.save).not.toHaveBeenCalled();
+      });
+
+      it('lo activa si el perfil ya tiene número externo', async () => {
+        const user = withNio();
+        user.profile.external_employee_number = '48213';
+        repo.findOne.mockResolvedValue(user);
+        repo.save.mockImplementation((u: any) => u);
+        await service.update('u1', { profile: { use_external_ar: true } } as any);
+        expect(user.profile.use_external_ar).toBe(true);
+      });
+
+      it('lo activa si el número externo viene en el mismo guardado', async () => {
+        const user = withNio();
+        repo.findOne.mockResolvedValue(user);
+        repo.save.mockImplementation((u: any) => u);
+        mockExternalNumberTaken(profileRepo, false);
+        await service.update('u1', { profile: { use_external_ar: true, external_employee_number: '48213' } } as any);
+        expect(user.profile.use_external_ar).toBe(true);
+      });
+
+      it('BadRequest al borrar el número externo con el interruptor encendido', async () => {
+        const user = withNio();
+        user.profile.external_employee_number = '48213';
+        user.profile.use_external_ar = true;
+        repo.findOne.mockResolvedValue(user);
+        await expect(service.update('u1', { profile: { external_employee_number: '' } } as any))
+          .rejects.toBeInstanceOf(BadRequestException);
+        expect(repo.save).not.toHaveBeenCalled();
+      });
+
+      it('AR VOUT: encender el AR externo vincula automáticamente (NIO + AR VOUT)', async () => {
+        const user = withNio();
+        user.profile.external_employee_number = '48213';
+        repo.findOne.mockResolvedValue(user);
+        repo.save.mockImplementation((u: any) => u);
+        await service.update('u1', { profile: { use_external_ar: true } } as any);
+        expect(user.profile.activity_linked).toBe(true);
+        expect(user.profile.use_external_ar).toBe(true);
+      });
+
+      it('NIO + AR: pasar de AR VOUT a NIO + AR apaga el AR externo y conserva el vínculo', async () => {
+        const user = withNio();
+        user.profile.external_employee_number = '48213';
+        user.profile.activity_linked = true;
+        user.profile.use_external_ar = true;
+        repo.findOne.mockResolvedValue(user);
+        repo.save.mockImplementation((u: any) => u);
+        await service.update('u1', { profile: { activity_linked: true, use_external_ar: false } } as any);
+        expect(user.profile.activity_linked).toBe(true);
+        expect(user.profile.use_external_ar).toBe(false);
+      });
+
+      it('desvincular apaga también el AR externo (no hay AR externo sin vínculo)', async () => {
+        const user = withNio();
+        user.profile.external_employee_number = '48213';
+        user.profile.activity_linked = true;
+        user.profile.use_external_ar = true;
+        repo.findOne.mockResolvedValue(user);
+        repo.save.mockImplementation((u: any) => u);
+        await service.update('u1', { profile: { activity_linked: false } } as any);
+        expect(user.profile.activity_linked).toBe(false);
+        expect(user.profile.use_external_ar).toBe(false);
+      });
+
+      it('BadRequest si el guardado pide AR externo encendido y vínculo apagado', async () => {
+        const user = withNio();
+        user.profile.external_employee_number = '48213';
+        repo.findOne.mockResolvedValue(user);
+        await expect(
+          service.update('u1', { profile: { activity_linked: false, use_external_ar: true } } as any),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(repo.save).not.toHaveBeenCalled();
+      });
+
+      it('apagarlo y borrar el número en el mismo guardado es válido', async () => {
+        const user = withNio();
+        user.profile.external_employee_number = '48213';
+        user.profile.use_external_ar = true;
+        repo.findOne.mockResolvedValue(user);
+        repo.save.mockImplementation((u: any) => u);
+        await service.update('u1', { profile: { use_external_ar: false, external_employee_number: '' } } as any);
+        expect(user.profile.use_external_ar).toBe(false);
+        expect(user.profile.external_employee_number).toBeNull();
+      });
+    });
+
     it('cambia contraseña: hashea con bcrypt', async () => {
       const user = makeUser();
       repo.findOne.mockResolvedValue(user);

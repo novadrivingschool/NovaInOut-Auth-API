@@ -37,6 +37,22 @@ const onLunchError = (what: string) =>
     message: `El usuario está en lunch: no se puede ${what}.`,
   });
 
+/** En BRB (be right back) la app tampoco mide ni captura. */
+const onBrbError = (what: string) =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'ON_BRB',
+    message: `El usuario está en BRB: no se puede ${what}.`,
+  });
+
+/** En bio break la app tampoco mide ni captura. */
+const onBioError = (what: string) =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'ON_BIO',
+    message: `El usuario está en bio break: no se puede ${what}.`,
+  });
+
 @Injectable()
 export class HandshakesService implements OnModuleInit {
   private readonly log = new Logger(HandshakesService.name);
@@ -76,6 +92,8 @@ export class HandshakesService implements OnModuleInit {
       throw new ConflictException('El usuario no está conectado (sin clock-in).');
     }
     if (presence.onLunch) throw onLunchError('solicitar una captura');
+    if (presence.onBrb) throw onBrbError('solicitar una captura');
+    if (presence.onBio) throw onBioError('solicitar una captura');
 
     const row = await this.repo.save(
       this.repo.create({
@@ -120,6 +138,8 @@ export class HandshakesService implements OnModuleInit {
     const presence = this.registry.getByUser(targetUserId);
     if (!presence) throw new ConflictException('El usuario no está conectado.');
     if (presence.onLunch) throw onLunchError('probar la conexión');
+    if (presence.onBrb) throw onBrbError('probar la conexión');
+    if (presence.onBio) throw onBioError('probar la conexión');
 
     const pingId = randomUUID();
     const sentAt = Date.now();

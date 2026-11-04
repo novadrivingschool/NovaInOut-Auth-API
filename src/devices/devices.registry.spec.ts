@@ -8,6 +8,8 @@ const presence = (socketId: string, connectedAt: number) => ({
   connectedAt,
   onShift: false,
   onLunch: false,
+  onBrb: false,
+  onBio: false,
 });
 
 describe('DevicesRegistry', () => {
@@ -46,5 +48,53 @@ describe('DevicesRegistry', () => {
 
   it('lunch: un socket desconocido no cambia nada', () => {
     expect(registry.setOnLunch('nope', true)).toBeNull();
+  });
+
+  it('brb: solo vale con turno abierto y se limpia al cerrar el turno', () => {
+    registry.set(presence('s1', 1));
+    expect(registry.setOnBrb('s1', true)?.onBrb).toBe(false); // sin turno no hay BRB
+    registry.setOnShift('s1', true);
+    expect(registry.setOnBrb('s1', true)?.onBrb).toBe(true);
+    expect(registry.getByUser('user-1')?.onBrb).toBe(true);
+    expect(registry.setOnBrb('s1', false)?.onBrb).toBe(false);
+    registry.setOnBrb('s1', true);
+    expect(registry.setOnShift('s1', false)?.onBrb).toBe(false); // clock out limpia el BRB
+  });
+
+  it('brb y lunch son excluyentes: solo una pausa abierta a la vez', () => {
+    registry.set(presence('s1', 1));
+    registry.setOnShift('s1', true);
+    registry.setOnLunch('s1', true);
+    expect(registry.setOnBrb('s1', true)).toMatchObject({ onBrb: true, onLunch: false });
+    expect(registry.setOnLunch('s1', true)).toMatchObject({ onLunch: true, onBrb: false });
+  });
+
+  it('brb: un socket desconocido no cambia nada', () => {
+    expect(registry.setOnBrb('nope', true)).toBeNull();
+  });
+
+  it('bio: solo vale con turno abierto y se limpia al cerrar el turno', () => {
+    registry.set(presence('s1', 1));
+    expect(registry.setOnBio('s1', true)?.onBio).toBe(false); // sin turno no hay bio break
+    registry.setOnShift('s1', true);
+    expect(registry.setOnBio('s1', true)?.onBio).toBe(true);
+    expect(registry.getByUser('user-1')?.onBio).toBe(true);
+    expect(registry.setOnBio('s1', false)?.onBio).toBe(false);
+    registry.setOnBio('s1', true);
+    expect(registry.setOnShift('s1', false)?.onBio).toBe(false); // clock out limpia el bio break
+  });
+
+  it('bio, brb y lunch son excluyentes: solo una pausa abierta a la vez', () => {
+    registry.set(presence('s1', 1));
+    registry.setOnShift('s1', true);
+    registry.setOnLunch('s1', true);
+    expect(registry.setOnBio('s1', true)).toMatchObject({ onBio: true, onLunch: false, onBrb: false });
+    expect(registry.setOnBrb('s1', true)).toMatchObject({ onBrb: true, onBio: false, onLunch: false });
+    expect(registry.setOnBio('s1', true)).toMatchObject({ onBio: true, onBrb: false, onLunch: false });
+    expect(registry.setOnLunch('s1', true)).toMatchObject({ onLunch: true, onBio: false, onBrb: false });
+  });
+
+  it('bio: un socket desconocido no cambia nada', () => {
+    expect(registry.setOnBio('nope', true)).toBeNull();
   });
 });

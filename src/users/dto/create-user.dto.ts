@@ -45,6 +45,14 @@ export class CreateUserProfileDto {
   @ApiPropertyOptional({
     default: false,
     description:
+      'Usar el número de empleado externo (RR.HH.) en el Activity Report. Si es false, el AR usa el employee_number del NIO. Requiere external_employee_number.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  use_external_ar?: boolean;
+  @ApiPropertyOptional({
+    default: false,
+    description:
       'SOLO desarrollo/pruebas: muestra el bot de actividad en la app NIO del usuario. Solo super_admin y con DEV_ACTIVITY_BOT=true en el API.',
   })
   @IsOptional()

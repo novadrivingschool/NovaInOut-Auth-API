@@ -44,6 +44,21 @@ export class User {
   roles: Role[];
 
   @ApiProperty({
+    isArray: true,
+    type: String,
+    example: ['activity-report'],
+    description:
+      'Vistas del front que el usuario puede abrir (catálogo en view-permissions.ts). super_admin las tiene todas siempre.',
+  })
+  @Column({
+    name: 'view_permissions',
+    type: 'text',
+    array: true,
+    default: () => "'{}'",
+  })
+  viewPermissions: string[];
+
+  @ApiProperty({
     example: true,
     description: 'Indica si el usuario está activo',
   })

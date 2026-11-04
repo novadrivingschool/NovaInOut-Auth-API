@@ -20,6 +20,18 @@ export type DevicePresence = {
      * se rechazan ping y handshake. Lo informa la app con `lunch:state`; solo vale con onShift.
      */
     onLunch: boolean;
+    /**
+     * true = el empleado está en BRB (be right back, modo NIO + AR). Misma semántica que `onLunch`
+     * (turno abierto, socket conectado, app sin medir ni capturar, ping y handshake rechazados) pero
+     * es un estado propio. Excluyente con `onLunch`. Lo informa la app con `brb:state`.
+     */
+    onBrb: boolean;
+    /**
+     * true = el empleado está en bio break (modo NIO + AR). Misma semántica que `onLunch` / `onBrb`
+     * (turno abierto, socket conectado, app sin medir ni capturar, ping y handshake rechazados) pero
+     * es un estado propio. Excluyente con `onLunch` y `onBrb`. Lo informa la app con `bio:state`.
+     */
+    onBio: boolean;
 };
 
 const TAG = '[devices/registry]';
@@ -53,8 +65,12 @@ export class DevicesRegistry {
         const p = this.bySocket.get(socketId);
         if (!p) return null;
         p.onShift = onShift;
-        // Sin turno no hay lunch.
-        if (!onShift) p.onLunch = false;
+        // Sin turno no hay lunch, BRB ni bio break.
+        if (!onShift) {
+            p.onLunch = false;
+            p.onBrb = false;
+            p.onBio = false;
+        }
         L('setOnShift', { deviceId: p.deviceId, userId: p.userId, onShift });
         this.emitPresence(p.userId);
         return p;
@@ -65,7 +81,42 @@ export class DevicesRegistry {
         const p = this.bySocket.get(socketId);
         if (!p) return null;
         p.onLunch = onLunch && p.onShift;
+        if (p.onLunch) {
+            // solo una pausa abierta a la vez
+            p.onBrb = false;
+            p.onBio = false;
+        }
         L('setOnLunch', { deviceId: p.deviceId, userId: p.userId, onLunch: p.onLunch });
+        this.emitPresence(p.userId);
+        return p;
+    }
+
+    /** Actualiza el flag de BRB de la presencia ligada a un socket (solo tiene sentido con turno abierto). */
+    setOnBrb(socketId: string, onBrb: boolean): DevicePresence | null {
+        const p = this.bySocket.get(socketId);
+        if (!p) return null;
+        p.onBrb = onBrb && p.onShift;
+        if (p.onBrb) {
+            // solo una pausa abierta a la vez
+            p.onLunch = false;
+            p.onBio = false;
+        }
+        L('setOnBrb', { deviceId: p.deviceId, userId: p.userId, onBrb: p.onBrb });
+        this.emitPresence(p.userId);
+        return p;
+    }
+
+    /** Actualiza el flag de bio break de la presencia ligada a un socket (solo tiene sentido con turno abierto). */
+    setOnBio(socketId: string, onBio: boolean): DevicePresence | null {
+        const p = this.bySocket.get(socketId);
+        if (!p) return null;
+        p.onBio = onBio && p.onShift;
+        if (p.onBio) {
+            // solo una pausa abierta a la vez
+            p.onLunch = false;
+            p.onBrb = false;
+        }
+        L('setOnBio', { deviceId: p.deviceId, userId: p.userId, onBio: p.onBio });
         this.emitPresence(p.userId);
         return p;
     }
@@ -88,6 +139,8 @@ export class DevicesRegistry {
             connected: !!p,
             onShift: !!p?.onShift,
             onLunch: !!p?.onLunch,
+            onBrb: !!p?.onBrb,
+            onBio: !!p?.onBio,
         });
     }
 

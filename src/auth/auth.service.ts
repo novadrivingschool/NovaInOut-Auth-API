@@ -121,6 +121,7 @@ export class AuthService {
         lastName: user.profile?.lastName,
         avatarUrl: user.profile?.avatarUrl,
         employee_number: user.profile?.employee_number,
+        viewPermissions: user.viewPermissions ?? [],
       },
       tokens: { accessToken, refreshToken },
     };

@@ -10,7 +10,7 @@ async function bootstrap() {
   app.enableCors({
     origin: '*', // permitir todos los orígenes
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Permissions-Unlock'],
     credentials: false, // ❗ sin credenciales
     maxAge: 86400,
   });

@@ -10,4 +10,6 @@ export class UserDto {
     lastName?: string;
     avatarUrl?: string;
     employee_number?: string;
+    /** Vistas del front permitidas (super_admin las tiene todas, lo resuelve el consumidor). */
+    viewPermissions?: string[];
 }

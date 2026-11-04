@@ -12,6 +12,10 @@ import { DevicesRegistry } from '../devices/devices.registry';
 import { User, Role } from './entities/user.entity';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import {
+  defaultViewsForRoles,
+  normalizeViewPermissions,
+} from './view-permissions';
 import { UserProfile } from './entities/user-profile.entity';
 import {
   QueryFiltersDto,
@@ -81,6 +85,43 @@ export class UsersService {
     }
     if (await qb.getExists()) {
       throw new BadRequestException('External employee number already in use');
+    }
+  }
+
+  /** `use_external_ar` solo puede quedar en true si el perfil tiene número externo. */
+  private assertExternalArConsistent(
+    useExternalAr: boolean | null | undefined,
+    externalEmployeeNumber: string | null | undefined,
+  ): void {
+    if (useExternalAr === true && !externalEmployeeNumber) {
+      throw new BadRequestException(
+        'Enter the external employee number before enabling "Use external AR"',
+      );
+    }
+  }
+
+  /**
+   * Modos del Activity Report. "NIO + AR" y "AR VOUT" son EXCLUYENTES y los dos son modos VINCULADOS
+   * (el AR comanda a la app NIO y su botón de clock se bloquea):
+   *   activity_linked=false, use_external_ar=false → NIO | AR        (independiente)
+   *   activity_linked=true,  use_external_ar=false → NIO + AR        (AR del NIO)
+   *   activity_linked=true,  use_external_ar=true  → NIO + AR VOUT   (AR externo de Vout)
+   * No existe use_external_ar=true con activity_linked=false. Se normaliza en `target`:
+   *   - encender el AR externo vincula;  - desvincular apaga el AR externo.
+   */
+  private applyExclusiveArMode(
+    target: { activity_linked?: boolean; use_external_ar?: boolean },
+    dto: { activity_linked?: boolean | null; use_external_ar?: boolean | null },
+  ): void {
+    if (dto.use_external_ar === true && dto.activity_linked === false) {
+      throw new BadRequestException(
+        '"Use external AR" (NIO + AR VOUT) requires the NIO to be linked; it cannot be combined with linked = false',
+      );
+    }
+    if (dto.use_external_ar === true) {
+      target.activity_linked = true;
+    } else if (dto.activity_linked === false) {
+      target.use_external_ar = false;
     }
   }
 
@@ -165,6 +206,12 @@ export class UsersService {
     if (external_employee_number) {
       await this.assertExternalEmployeeNumberAvailable(external_employee_number);
     }
+    this.assertExternalArConsistent(
+      dto.profile?.use_external_ar,
+      external_employee_number,
+    );
+    const arFlags: { activity_linked?: boolean; use_external_ar?: boolean } = {};
+    if (dto.profile) this.applyExclusiveArMode(arFlags, dto.profile);
 
     try {
       return await this.dataSource.transaction(async (manager) => {
@@ -172,6 +219,7 @@ export class UsersService {
           email: dto.email,
           passwordHash,
           roles,
+          viewPermissions: defaultViewsForRoles(roles),
           isActive: dto.isActive ?? true,
         });
         await manager.save(user);
@@ -179,6 +227,7 @@ export class UsersService {
         if (dto.profile) {
           const profile = manager.create(UserProfile, {
             ...dto.profile,
+            ...arFlags,
             employee_number: employee_number,
             external_employee_number: external_employee_number ?? null,
             user,
@@ -320,6 +369,20 @@ export class UsersService {
         }
         user.profile.external_employee_number = external;
       }
+
+      // Con "Use external AR" activo no se puede quedar sin número externo (ni activarlo sin él).
+      if (
+        external !== undefined ||
+        typeof dto.profile.use_external_ar === 'boolean'
+      ) {
+        this.assertExternalArConsistent(
+          user.profile.use_external_ar,
+          user.profile.external_employee_number,
+        );
+      }
+
+      // Link NIO + AR y Use external AR son excluyentes (ver applyExclusiveArMode).
+      this.applyExclusiveArMode(user.profile, dto.profile);
     }
 
     // Generar employee_number siempre que no tenga (null o vacío) y haya nombre completo
@@ -348,9 +411,12 @@ export class UsersService {
     }
 
     // Modo vinculado: la app de escritorio del usuario relee su perfil al instante.
-    if (typeof dto.profile?.activity_linked === 'boolean') {
+    if (
+      typeof dto.profile?.activity_linked === 'boolean' ||
+      typeof dto.profile?.use_external_ar === 'boolean'
+    ) {
       this.registry?.notifyUser(saved.id, 'profile:linked', {
-        activityLinked: dto.profile.activity_linked,
+        activityLinked: saved.profile?.activity_linked ?? false,
       });
     }
     // Bot de pruebas (solo dev): misma señal; la app relee su perfil y habilita/oculta el bot.
@@ -366,6 +432,20 @@ export class UsersService {
       });
     }
     return saved;
+  }
+
+  /**
+   * Reemplaza las vistas permitidas del usuario. Es la ÚNICA vía para cambiarlas (el PATCH
+   * genérico no las acepta) y el controller la restringe a super_admin.
+   */
+  async setViewPermissions(
+    id: string,
+    views: readonly string[],
+  ): Promise<{ id: string; viewPermissions: string[] }> {
+    const viewPermissions = normalizeViewPermissions(views);
+    const { affected } = await this.repo.update({ id }, { viewPermissions });
+    if (!affected) throw new NotFoundException('User not found');
+    return { id, viewPermissions };
   }
 
   async remove(id: string): Promise<void> {

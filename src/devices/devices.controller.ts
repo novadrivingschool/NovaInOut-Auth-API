@@ -38,6 +38,10 @@ type DeviceRow = {
   connected: boolean;
   /** true si está en lunch (turno abierto, app sin medir actividad ni tomar capturas) */
   onLunch: boolean;
+  /** true si está en BRB (be right back: turno abierto, app sin medir actividad ni tomar capturas) */
+  onBrb: boolean;
+  /** true si está en bio break (turno abierto, app sin medir actividad ni tomar capturas) */
+  onBio: boolean;
   /** cantidad de handshakes históricos (para mostrar el acordeón de historial) */
   handshakeCount: number;
   /** momento en que se abrió el socket (≈ clock-in), solo si online */
@@ -148,6 +152,8 @@ export class DevicesController {
         online: !!p && p.onShift,
         connected: !!p,
         onLunch: !!p && p.onShift && p.onLunch,
+        onBrb: !!p && p.onShift && p.onBrb,
+        onBio: !!p && p.onShift && p.onBio,
         handshakeCount: handshakeCounts.get(u.id) ?? 0,
         connectedAt: p && p.onShift ? toIso(p.connectedAt) ?? null : null,
         createdAt: toIso(s?.createdAt),

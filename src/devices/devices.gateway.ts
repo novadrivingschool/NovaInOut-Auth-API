@@ -128,6 +128,8 @@ export class DevicesGateway
                 // Cliente nuevo (shiftAware): el socket es canal de control y arranca fuera de turno.
                 onShift: !((client.handshake.auth as any)?.shiftAware === true),
                 onLunch: false,
+                onBrb: false,
+                onBio: false,
             });
 
             client.emit('connected', {
@@ -166,6 +168,28 @@ export class DevicesGateway
     ) {
         if ((client.data as any)?.kind === 'web') return { ok: false };
         const p = this.registry.setOnLunch(client.id, body?.onLunch === true);
+        return { ok: !!p };
+    }
+
+    /** La app informa si el empleado está en BRB (be right back = true, i'm back / clock-out = false). */
+    @SubscribeMessage('brb:state')
+    handleBrbState(
+        @ConnectedSocket() client: Socket,
+        @MessageBody() body: { onBrb?: unknown },
+    ) {
+        if ((client.data as any)?.kind === 'web') return { ok: false };
+        const p = this.registry.setOnBrb(client.id, body?.onBrb === true);
+        return { ok: !!p };
+    }
+
+    /** La app informa si el empleado está en bio break (bio break = true, i'm back / clock-out = false). */
+    @SubscribeMessage('bio:state')
+    handleBioState(
+        @ConnectedSocket() client: Socket,
+        @MessageBody() body: { onBio?: unknown },
+    ) {
+        if ((client.data as any)?.kind === 'web') return { ok: false };
+        const p = this.registry.setOnBio(client.id, body?.onBio === true);
         return { ok: !!p };
     }
 

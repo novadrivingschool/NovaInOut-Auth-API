@@ -1,6 +1,6 @@
 import { Body, Controller, ForbiddenException, Get, HttpCode, HttpException, Post, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { AdminEmployeeDto, AdminScreenshotDto, LUNCH_ACTIONS, RemoteClockDto } from './dto/remote-clock.dto';
+import { AdminEmployeeDto, AdminScreenshotDto, BREAK_ACTIONS, RemoteClockDto } from './dto/remote-clock.dto';
 import { HandshakeNonceDto } from './dto/handshake.dto';
 import { HANDSHAKE_MESSAGES, LocalHandshakeService } from './local-handshake.service';
 import { RemoteClockService } from './remote-clock.service';
@@ -48,9 +48,9 @@ export class RemoteClockController {
   })
   request(@Req() req: Req_, @Body() dto: RemoteClockDto) {
     const userId = this.userIdOf(req);
-    // Go to lunch / Back to lunch: estrictos como el clock. Misma máquina + mismo usuario + socket activo,
-    // verificados aquí (el nonce se consume) ANTES de mandar nada a la app.
-    if (LUNCH_ACTIONS.includes(dto.action)) {
+    // Go to lunch / Back to lunch / Be right back / Bio break / I'm back: estrictos como el clock. Misma máquina +
+    // mismo usuario + socket activo, verificados aquí (el nonce se consume) ANTES de mandar nada a la app.
+    if (BREAK_ACTIONS.includes(dto.action)) {
       if (!dto.nonce) {
         throw new HttpException(
           { statusCode: 409, code: 'HANDSHAKE_REQUIRED', message: HANDSHAKE_MESSAGES.HANDSHAKE_INVALID },
@@ -74,6 +74,28 @@ export class RemoteClockController {
   adminLunchBack(@Req() req: Req_, @Body() dto: AdminEmployeeDto) {
     this.assertAdmin(req);
     return this.service.requestForcedLunchBack(dto.employee_number);
+  }
+
+  @Post('admin/brb-back')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Admin: pide a la app del empleado en BRB que registre el regreso (con screenshot) antes de un force clock out',
+    description: 'Siempre 200: { ok:false } si la app no está conectada, no responde o rechaza.',
+  })
+  adminBrbBack(@Req() req: Req_, @Body() dto: AdminEmployeeDto) {
+    this.assertAdmin(req);
+    return this.service.requestForcedBrbBack(dto.employee_number);
+  }
+
+  @Post('admin/bio-back')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Admin: pide a la app del empleado en bio break que registre el regreso (con screenshot) antes de un force clock out',
+    description: 'Siempre 200: { ok:false } si la app no está conectada, no responde o rechaza.',
+  })
+  adminBioBack(@Req() req: Req_, @Body() dto: AdminEmployeeDto) {
+    this.assertAdmin(req);
+    return this.service.requestForcedBioBack(dto.employee_number);
   }
 
   @Post('admin/force-screenshot')

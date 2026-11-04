@@ -11,8 +11,8 @@ export const CLOCK_COMMAND_EVENT = 'clock:command';
 /** Aviso a la app NIO de que sus registros cambiaron en el servidor (p. ej. cierre de un admin). */
 export const RECORDS_CHANGED_EVENT = 'records:changed';
 const DEFAULT_ACK_TIMEOUT_MS = 15000;
-/** Espera máxima al regreso de lunch forzado por un admin (el ack llega al crear el registro; la imagen sube después). */
-const FORCED_LUNCH_BACK_TIMEOUT_MS = 15000;
+/** Espera máxima al regreso de lunch / BRB / bio break forzado por un admin (el ack llega al crear el registro; la imagen sube después). */
+const FORCED_BREAK_BACK_TIMEOUT_MS = 15000;
 /** Pide a la app un screenshot para el CLOCK_OUT forzado: captura + resize + subida a S3 + vínculo al registro. */
 export const SCREENSHOT_COMMAND_EVENT = 'clock:screenshot';
 const FORCED_SCREENSHOT_TIMEOUT_MS = 30000;
@@ -69,17 +69,23 @@ export class RemoteClockService {
     const user = await this.usersRepo.findOne({ where: { id: userId, isActive: true }, relations: ['profile'] });
     if (!user) throw new ForbiddenException('Usuario no encontrado o inactivo.');
 
+    // Con "Use external AR" el Activity Report del NIO está desactivado: no manda clocks a la app.
+    if (user.profile?.use_external_ar === true) {
+      throw fail(409, 'EXTERNAL_AR_ACTIVE', 'Tu usuario usa el AR externo: el Activity Report del NIO está desactivado.');
+    }
+
     // Solo el modo NIO + AR permite que el Activity Report mande clocks a la app NIO.
     if (user.profile?.activity_linked !== true) {
       throw fail(409, 'NOT_LINKED', 'Tu usuario no está en modo NIO + AR: el Activity Report no controla la app NIO.');
     }
 
-    const mine = user.profile?.external_employee_number?.trim().toUpperCase();
+    // Con el AR del NIO la identidad es el employee_number del NIO (el del login).
+    const mine = user.profile?.employee_number?.trim().toUpperCase();
     if (!mine) {
-      throw fail(403, 'NO_EXTERNAL_NUMBER', 'Tu usuario no tiene número de empleado externo asignado.');
+      throw fail(403, 'NO_EMPLOYEE_NUMBER', 'Tu usuario no tiene número de empleado asignado.');
     }
     if (mine !== externalEmployeeNumber.trim().toUpperCase()) {
-      throw fail(403, 'EXTERNAL_MISMATCH', 'El número de empleado externo no corresponde a tu usuario.');
+      throw fail(403, 'EXTERNAL_MISMATCH', 'El número de empleado no corresponde a tu usuario.');
     }
 
     if (this.inFlight.has(userId)) {
@@ -127,6 +133,47 @@ export class RemoteClockService {
     }
   }
 
+  /**
+   * Modo NIO + AR VOUT: manda el comando a la app del usuario. La identidad, el modo y el handshake
+   * ya los verificó `ExternalModeService`. Misma mecánica que `request()` (un comando a la vez, ack de la app),
+   * sin tocar las reglas de los demás modos.
+   */
+  async requestForExternalMode(userId: string, action: RemoteClockAction): Promise<RemoteClockResult> {
+    if (this.inFlight.has(userId)) {
+      throw fail(409, 'COMMAND_IN_PROGRESS', 'Ya hay un clock en proceso. Espera unos segundos.');
+    }
+    this.inFlight.add(userId);
+    try {
+      const presence = this.registry.getByUser(userId);
+      if (!presence) throw fail(409, 'DEVICE_UNAVAILABLE', 'Tu app de escritorio no está conectada.');
+
+      const commandId = randomUUID();
+      const { delivered, response } = await this.registry.requestAck<ClockCommandAck>(
+        presence.deviceId,
+        CLOCK_COMMAND_EVENT,
+        { commandId, action, source: 'ACTIVITY_REPORT', requestedBy: userId, requestedAt: new Date().toISOString() },
+        this.ackTimeoutMs,
+      );
+      if (!delivered || !response) {
+        this.log.warn(`sin ack (vout): user=${userId} action=${action} cmd=${commandId}`);
+        throw fail(409, 'DEVICE_UNAVAILABLE', 'Tu app de escritorio no respondió.');
+      }
+      if (!response.ok) {
+        throw fail(409, String(response.code ?? 'DEVICE_REJECTED').slice(0, 40), String(response.message ?? 'La app rechazó el comando.').slice(0, 200));
+      }
+      this.log.log(`ok (vout): user=${userId} action=${action} cmd=${commandId} record=${response.recordId ?? '-'}`);
+      return {
+        ok: true,
+        commandId,
+        action,
+        recordId: typeof response.recordId === 'number' ? response.recordId : null,
+        alreadyInState: response.alreadyInState === true,
+      };
+    } finally {
+      this.inFlight.delete(userId);
+    }
+  }
+
   /** Usuario activo dueño de un employee_number del NIO (o null). */
   private async userByEmployeeNumber(employeeNumber: string): Promise<User | null> {
     const emp = employeeNumber.trim();
@@ -141,7 +188,24 @@ export class RemoteClockService {
    * Force clock out de un admin con el empleado en lunch: si su app responde, registra el regreso
    * CON screenshot. Nunca lanza: sin socket / sin ack / rechazo = ok:false y el cierre sigue sin imagen.
    */
-  async requestForcedLunchBack(employeeNumber: string): Promise<{ ok: boolean; recordId: number | null }> {
+  requestForcedLunchBack(employeeNumber: string): Promise<{ ok: boolean; recordId: number | null }> {
+    return this.requestForcedBreakBack(employeeNumber, 'LUNCH_OUT');
+  }
+
+  /** Igual que `requestForcedLunchBack`, pero para un empleado en BRB (regreso BACK_FROM_BRB). */
+  requestForcedBrbBack(employeeNumber: string): Promise<{ ok: boolean; recordId: number | null }> {
+    return this.requestForcedBreakBack(employeeNumber, 'BRB_OUT');
+  }
+
+  /** Igual que `requestForcedLunchBack`, pero para un empleado en bio break (regreso BACK_FROM_BIO). */
+  requestForcedBioBack(employeeNumber: string): Promise<{ ok: boolean; recordId: number | null }> {
+    return this.requestForcedBreakBack(employeeNumber, 'BIO_OUT');
+  }
+
+  private async requestForcedBreakBack(
+    employeeNumber: string,
+    action: Extract<RemoteClockAction, 'LUNCH_OUT' | 'BRB_OUT' | 'BIO_OUT'>,
+  ): Promise<{ ok: boolean; recordId: number | null }> {
     const user = await this.userByEmployeeNumber(employeeNumber);
     const presence = user ? this.registry.getByUser(user.id) : null;
     if (!user || !presence) return { ok: false, recordId: null };
@@ -152,14 +216,14 @@ export class RemoteClockService {
       CLOCK_COMMAND_EVENT,
       {
         commandId,
-        action: 'LUNCH_OUT',
+        action,
         source: 'ADMIN_FORCE',
         requestedAt: new Date().toISOString(),
       },
-      FORCED_LUNCH_BACK_TIMEOUT_MS,
+      FORCED_BREAK_BACK_TIMEOUT_MS,
     );
     if (!delivered || !response?.ok) {
-      this.log.warn(`lunch-back forzado sin éxito: emp=${employeeNumber} cmd=${commandId} code=${response?.code ?? 'NO_ACK'}`);
+      this.log.warn(`${action} forzado sin éxito: emp=${employeeNumber} cmd=${commandId} code=${response?.code ?? 'NO_ACK'}`);
       return { ok: false, recordId: null };
     }
     return { ok: true, recordId: typeof response.recordId === 'number' ? response.recordId : null };

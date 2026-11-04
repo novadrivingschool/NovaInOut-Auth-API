@@ -92,3 +92,65 @@ describe('HandshakesService en lunch', () => {
     expect(registry.emitToRoom).not.toHaveBeenCalled();
   });
 });
+
+describe('HandshakesService en BRB', () => {
+  const brbPresence = { deviceId: 'dev-1', userId: 'user-1', onShift: true, onLunch: false, onBrb: true };
+  const build = () => {
+    const registry = {
+      getByUser: jest.fn().mockReturnValue(brbPresence),
+      listByUser: jest.fn().mockReturnValue([brbPresence]),
+      requestAck: jest.fn(),
+      emitToRoom: jest.fn(),
+    };
+    const repo = { save: jest.fn(), create: jest.fn() };
+    return { registry, repo, service: new HandshakesService(repo as any, registry as any) };
+  };
+
+  it('ping: 409 ON_BRB y no se envía nada a la app', async () => {
+    const { service, registry } = build();
+    await expect(service.ping('admin-1', 'user-1')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'ON_BRB' }),
+    });
+    expect(registry.requestAck).not.toHaveBeenCalled();
+  });
+
+  it('handshake de captura: 409 ON_BRB, no se crea registro ni se emite', async () => {
+    const { service, registry, repo } = build();
+    await expect(service.request('admin-1', 'user-1')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'ON_BRB' }),
+    });
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(registry.emitToRoom).not.toHaveBeenCalled();
+  });
+});
+
+describe('HandshakesService en bio break', () => {
+  const bioPresence = { deviceId: 'dev-1', userId: 'user-1', onShift: true, onLunch: false, onBrb: false, onBio: true };
+  const build = () => {
+    const registry = {
+      getByUser: jest.fn().mockReturnValue(bioPresence),
+      listByUser: jest.fn().mockReturnValue([bioPresence]),
+      requestAck: jest.fn(),
+      emitToRoom: jest.fn(),
+    };
+    const repo = { save: jest.fn(), create: jest.fn() };
+    return { registry, repo, service: new HandshakesService(repo as any, registry as any) };
+  };
+
+  it('ping: 409 ON_BIO y no se envía nada a la app', async () => {
+    const { service, registry } = build();
+    await expect(service.ping('admin-1', 'user-1')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'ON_BIO' }),
+    });
+    expect(registry.requestAck).not.toHaveBeenCalled();
+  });
+
+  it('handshake de captura: 409 ON_BIO, no se crea registro ni se emite', async () => {
+    const { service, registry, repo } = build();
+    await expect(service.request('admin-1', 'user-1')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'ON_BIO' }),
+    });
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(registry.emitToRoom).not.toHaveBeenCalled();
+  });
+});

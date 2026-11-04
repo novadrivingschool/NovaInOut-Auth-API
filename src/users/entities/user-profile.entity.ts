@@ -99,6 +99,14 @@ export class UserProfile {
   activity_linked: boolean;
 
   /**
+   * Usar el número de empleado EXTERNO (RR.HH.) en el Activity Report. Con false el AR se identifica
+   * con el employee_number del NIO. Solo puede ser true si el perfil tiene external_employee_number.
+   */
+  @ApiPropertyOptional({ default: false })
+  @Column({ name: 'use_external_ar', type: 'boolean', default: false })
+  use_external_ar: boolean;
+
+  /**
    * SOLO desarrollo/pruebas: muestra en la app NIO de este usuario el bot que simula actividad
    * (para probar el monitor). Solo lo cambia un super_admin y solo con DEV_ACTIVITY_BOT=true.
    */

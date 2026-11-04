@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { Role } from './entities/user.entity';
+import { ViewAccessGuard } from '../auth/guards/view-access.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import {
   BadRequestException,
   ForbiddenException,
@@ -23,7 +25,12 @@ describe('UsersController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [UsersController],
       providers: [{ provide: UsersService, useValue: usersServiceMock }],
-    }).compile();
+    })
+      .overrideGuard(ViewAccessGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(RolesGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get<UsersController>(UsersController);
     jest.clearAllMocks();
@@ -47,7 +54,7 @@ describe('UsersController', () => {
         password: 'StrongPass123',
         roles: [Role.ADMIN],
         isActive: true,
-      } as any);
+      } as any, { user: { roles: [Role.SUPER_ADMIN] } });
 
       expect(usersServiceMock.create).toHaveBeenCalledWith({
         email: 'admin@example.com',
@@ -169,6 +176,34 @@ describe('UsersController', () => {
       } as any;
       expect(() => controller.create(dto, adminReq)).toThrow(ForbiddenException);
       expect(usersServiceMock.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cambio de roles (solo super_admin)', () => {
+    const adminReq = { user: { roles: [Role.ADMIN] } };
+
+    it('update: admin recibe ForbiddenException al enviar roles', () => {
+      expect(() =>
+        controller.update('u1', { roles: [Role.SUPER_ADMIN] } as any, adminReq),
+      ).toThrow(ForbiddenException);
+      expect(usersServiceMock.update).not.toHaveBeenCalled();
+    });
+
+    it('create: admin recibe ForbiddenException al enviar roles', () => {
+      expect(() =>
+        controller.create(
+          { email: 'x@x.com', password: 'Passw0rd!', roles: [Role.ADMIN] } as any,
+          adminReq,
+        ),
+      ).toThrow(ForbiddenException);
+      expect(usersServiceMock.create).not.toHaveBeenCalled();
+    });
+
+    it('update: super_admin puede cambiar roles', async () => {
+      usersServiceMock.update.mockResolvedValue({ id: 'u1' });
+      const dto = { roles: [Role.ADMIN] } as any;
+      await controller.update('u1', dto, { user: { roles: [Role.SUPER_ADMIN] } });
+      expect(usersServiceMock.update).toHaveBeenCalledWith('u1', dto);
     });
   });
 

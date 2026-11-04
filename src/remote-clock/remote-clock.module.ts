@@ -6,10 +6,13 @@ import { User } from '../users/entities/user.entity';
 import { RemoteClockController } from './remote-clock.controller';
 import { RemoteClockService } from './remote-clock.service';
 import { LocalHandshakeService } from './local-handshake.service';
+import { ExternalModeController } from './external/external-mode.controller';
+import { ExternalModeService } from './external/external-mode.service';
+import { ExternalServiceKeyGuard } from './external/external-service-key.guard';
 
 @Module({
   imports: [ConfigModule, DevicesModule, TypeOrmModule.forFeature([User])],
-  controllers: [RemoteClockController],
-  providers: [RemoteClockService, LocalHandshakeService],
+  controllers: [RemoteClockController, ExternalModeController],
+  providers: [RemoteClockService, LocalHandshakeService, ExternalModeService, ExternalServiceKeyGuard],
 })
 export class RemoteClockModule {}
