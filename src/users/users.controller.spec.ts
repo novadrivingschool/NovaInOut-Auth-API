@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
+import { UsersExcelService } from './bulk/users-excel.service';
 import { Role } from './entities/user.entity';
 import { ViewAccessGuard } from '../auth/guards/view-access.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -19,12 +20,16 @@ describe('UsersController', () => {
     findOne: jest.fn(),
     update: jest.fn(),
     remove: jest.fn(),
+    resetPasswordToDefault: jest.fn(),
   };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [UsersController],
-      providers: [{ provide: UsersService, useValue: usersServiceMock }],
+      providers: [
+        { provide: UsersService, useValue: usersServiceMock },
+        { provide: UsersExcelService, useValue: {} },
+      ],
     })
       .overrideGuard(ViewAccessGuard)
       .useValue({ canActivate: () => true })
@@ -217,6 +222,34 @@ describe('UsersController', () => {
     it('propaga 404 si no existe', async () => {
       usersServiceMock.remove.mockRejectedValue(new NotFoundException('User not found'));
       await expect(controller.remove('nope')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('POST /users/:id/reset-password', () => {
+    const ID = '11111111-1111-4111-8111-111111111111';
+
+    it('restablece la contraseña de un usuario normal', async () => {
+      usersServiceMock.findOne.mockResolvedValue({ id: ID, roles: ['employee'] });
+      await controller.resetPassword(ID, { user: { roles: ['admin'] } });
+      expect(usersServiceMock.resetPasswordToDefault).toHaveBeenCalledWith(ID);
+    });
+
+    it('404 si el usuario no existe', async () => {
+      usersServiceMock.findOne.mockResolvedValue(null);
+      await expect(controller.resetPassword(ID, { user: { roles: ['admin'] } })).rejects.toBeInstanceOf(NotFoundException);
+      expect(usersServiceMock.resetPasswordToDefault).not.toHaveBeenCalled();
+    });
+
+    it('un admin no puede resetear a un super_admin', async () => {
+      usersServiceMock.findOne.mockResolvedValue({ id: ID, roles: ['super_admin'] });
+      await expect(controller.resetPassword(ID, { user: { roles: ['admin'] } })).rejects.toThrow('Only a super admin');
+      expect(usersServiceMock.resetPasswordToDefault).not.toHaveBeenCalled();
+    });
+
+    it('un super_admin sí puede resetear a otro super_admin', async () => {
+      usersServiceMock.findOne.mockResolvedValue({ id: ID, roles: ['super_admin'] });
+      await controller.resetPassword(ID, { user: { roles: ['super_admin'] } });
+      expect(usersServiceMock.resetPasswordToDefault).toHaveBeenCalledWith(ID);
     });
   });
 });

@@ -13,6 +13,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { CreateHandshakeDto } from './dto/create-handshake.dto';
 import { HandshakeFailDto, HandshakeResultDto } from './dto/handshake-result.dto';
+import { PingDto } from './dto/ping.dto';
 import { HandshakesService } from './handshakes.service';
 
 const ADMIN_ROLES = ['admin', 'super_admin'];
@@ -48,9 +49,9 @@ export class HandshakesController {
   }
 
   @Post('ping')
-  @ApiOperation({ summary: 'Admin: prueba la conexión con un dispositivo (animación, sin captura)' })
-  ping(@Req() req: Request, @Body() dto: CreateHandshakeDto) {
-    return this.handshakes.ping(assertAdmin(req), dto.targetUserId);
+  @ApiOperation({ summary: 'Admin: prueba la conexión con un dispositivo (animación a elegir, sin captura)' })
+  ping(@Req() req: Request, @Body() dto: PingDto) {
+    return this.handshakes.ping(assertAdmin(req), dto.targetUserId, dto.effect);
   }
 
   @Get()

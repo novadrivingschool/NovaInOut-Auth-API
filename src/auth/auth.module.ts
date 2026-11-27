@@ -15,6 +15,9 @@ import { AuthSession } from '../users/entities/auth-session.entity';
 import { SessionsSocketModule } from 'src/sessions-socket/sessions-socket.module';
 import { DevicesModule } from 'src/devices/devices.module';
 import { LoginThrottleService } from './login-throttle.service';
+import { ExternalServiceKeyGuard } from '../remote-clock/external/external-service-key.guard';
+import { ExternalPasswordController } from './external-password/external-password.controller';
+import { ExternalPasswordService } from './external-password/external-password.service';
 
 @Module({
   imports: [
@@ -34,8 +37,8 @@ import { LoginThrottleService } from './login-throttle.service';
     SessionsSocketModule,
     DevicesModule, // 👈 exporta DevicesRegistry (emit force-logout al revocar sesión)
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard, LoginThrottleService],
+  controllers: [AuthController, ExternalPasswordController], // ExternalPasswordController: cambio de contraseña desde My NIO (Vout)
+  providers: [AuthService, JwtStrategy, JwtAuthGuard, LoginThrottleService, ExternalPasswordService, ExternalServiceKeyGuard],
   exports: [
     AuthService,
     JwtModule,      // 👈 para que otros módulos (p. ej. DevicesModule) inyecten JwtService

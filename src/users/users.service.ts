@@ -1,16 +1,21 @@
 import {
   Injectable,
   BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { plainToInstance, ClassConstructor } from 'class-transformer';
+import { validate } from 'class-validator';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, UpdateResult } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { DevicesRegistry } from '../devices/devices.registry';
 
 import { User, Role } from './entities/user.entity';
-import { CreateUserDto } from './dto/create-user.dto';
+import { CreateUserDto, CreateUserProfileDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import {
   defaultViewsForRoles,
@@ -22,7 +27,21 @@ import {
   USER_SORT_COLUMNS,
 } from './dto/query-filters.dto';
 
+import type { BulkRowResult, BulkUsersResult } from './dto/bulk-users.dto';
+import { assertDevActivityBotChangeAllowed } from './dev-activity-bot.policy';
+import { buildUsername } from './bulk/bulk-columns';
+import { assertDevtoolsChangeAllowed } from './devtools.policy';
+
 const SALT_ROUNDS = 12;
+
+/**
+ * Contraseña inicial de las altas masivas (la plantilla no la pide). Configurable con
+ * BULK_DEFAULT_PASSWORD; mismo valor por defecto que el formulario de alta. Mínimo 8 caracteres.
+ */
+export function bulkDefaultPassword(): string {
+  const fromEnv = process.env.BULK_DEFAULT_PASSWORD?.trim();
+  return fromEnv && fromEnv.length >= 8 ? fromEnv : 'secreto123';
+}
 
 /** Prefijo de los employee_number nuevos. Los históricos usan 'NOVA' y se conservan. */
 const EMPLOYEE_NUMBER_PREFIX = 'NIO';
@@ -246,6 +265,215 @@ export class UsersService {
     }
   }
 
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // Carga masiva (alta y edición) — cada fila es independiente
+  // ────────────────────────────────────────────────────────────────────────────
+
+  private readonly bulkLogger = new Logger('UsersBulk');
+  private readonly resetLogger = new Logger('UsersPassword');
+
+  /** Quita `undefined` y `''` (celda vacía = "sin cambio"). `null` se conserva: significa "borrar". */
+  private compactRow(input: unknown): Record<string, any> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const out: Record<string, any> = {};
+    for (const [key, value] of Object.entries(input as Record<string, any>)) {
+      if (value === undefined || value === '') continue;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const nested = this.compactRow(value);
+        if (Object.keys(nested).length) out[key] = nested;
+        continue;
+      }
+      out[key] = value;
+    }
+    return out;
+  }
+
+  /** Valida una fila con class-validator (misma lista blanca que el ValidationPipe global). */
+  private async validateRow<T extends object>(
+    cls: ClassConstructor<T>,
+    plain: Record<string, any>,
+  ): Promise<T> {
+    const instance = plainToInstance(cls, plain);
+    const errors = await validate(instance, {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+    if (errors.length) {
+      const messages = errors.flatMap((e) => Object.values(e.constraints ?? {}));
+      throw new BadRequestException(messages.join('; ') || 'Invalid row');
+    }
+    return instance;
+  }
+
+  private bulkErrorMessage(error: unknown): string {
+    if (error instanceof HttpException) {
+      const res = error.getResponse() as { message?: string | string[] } | string;
+      const message = typeof res === 'string' ? res : res?.message;
+      if (Array.isArray(message)) return message.join('; ');
+      return message || error.message;
+    }
+    this.bulkLogger.error(error instanceof Error ? error.stack : String(error));
+    return 'Unexpected error while processing this row';
+  }
+
+  private summarizeBulk(results: BulkRowResult[]): BulkUsersResult {
+    const succeeded = results.filter((r) => r.ok).length;
+    return {
+      total: results.length,
+      succeeded,
+      failed: results.length - succeeded,
+      results,
+    };
+  }
+
+  /** `anaL`, `anaL2`, `anaL3`… hasta encontrar un userName libre. */
+  private async uniqueUserName(firstName: string, lastName: string): Promise<string> {
+    const base = buildUsername(firstName, lastName);
+    for (let n = 1; n <= 200; n++) {
+      const candidate = n === 1 ? base : `${base}${n}`;
+      const taken = await this.repo.findOne({
+        where: { profile: { userName: candidate } },
+        relations: { profile: true },
+      });
+      if (!taken) return candidate;
+    }
+    throw new BadRequestException('Could not generate a unique username');
+  }
+
+  /**
+   * Alta masiva. Las filas se procesan en serie y cada una en su propia transacción:
+   * una fila inválida NO revierte las demás. Se aplican las mismas reglas que `POST /users`.
+   */
+  async bulkCreate(
+    rows: Record<string, any>[],
+    actorRoles?: string[],
+  ): Promise<BulkUsersResult> {
+    const results: BulkRowResult[] = [];
+
+    for (const [index, raw] of rows.entries()) {
+      const row = Number.isInteger(raw?.row) ? (raw.row as number) : index + 1;
+      const { row: _row, ...payload } = raw ?? {};
+      const clean = this.compactRow(payload);
+      const { profile, ...top } = clean;
+      const key =
+        String(top.email ?? '') ||
+        `${profile?.firstName ?? ''} ${profile?.lastName ?? ''}`.trim() ||
+        `row ${row}`;
+
+      try {
+        // La plantilla no pide contraseña: todos arrancan con la de por defecto.
+        const dto = await this.validateRow(CreateUserDto, {
+          password: bulkDefaultPassword(),
+          ...top,
+        });
+        if (!profile?.firstName || !profile?.lastName) {
+          throw new BadRequestException(
+            'firstName and lastName are required (they generate the employee number)',
+          );
+        }
+        dto.profile = await this.validateRow(CreateUserProfileDto, profile);
+
+        assertDevActivityBotChangeAllowed(actorRoles, dto.profile);
+        assertDevtoolsChangeAllowed(actorRoles, dto.profile);
+        if (dto.roles !== undefined && !actorRoles?.includes(Role.SUPER_ADMIN)) {
+          throw new ForbiddenException('Only a super admin can change roles');
+        }
+        // Defaults del alta masiva (aplicados DESPUÉS del chequeo: no son una elección del actor).
+        dto.roles ??= [Role.EMPLOYEE];
+        dto.isActive ??= true;
+        dto.profile.userName ??= await this.uniqueUserName(
+          dto.profile.firstName!,
+          dto.profile.lastName!,
+        );
+
+        const user = await this.create(dto);
+        results.push({
+          row,
+          key,
+          ok: true,
+          id: user.id,
+          employee_number: user.profile?.employee_number,
+        });
+      } catch (error) {
+        results.push({ row, key, ok: false, error: this.bulkErrorMessage(error) });
+      }
+    }
+
+    return this.summarizeBulk(results);
+  }
+
+  /**
+   * Edición masiva. La clave es `employee_number` (inmutable y único). Celda vacía = sin cambio;
+   * `null` = borrar el valor. Los roles solo se tocan si cambian y el actor es super_admin.
+   */
+  async bulkUpdate(
+    rows: Record<string, any>[],
+    actorRoles?: string[],
+  ): Promise<BulkUsersResult> {
+    const results: BulkRowResult[] = [];
+
+    for (const [index, raw] of rows.entries()) {
+      const row = Number.isInteger(raw?.row) ? (raw.row as number) : index + 1;
+      const { row: _row, employee_number, ...payload } = raw ?? {};
+      const employeeNumber = String(employee_number ?? '').trim();
+      const key = employeeNumber || `row ${row}`;
+
+      try {
+        if (!employeeNumber) {
+          throw new BadRequestException('employee_number is required');
+        }
+        const target = await this.profileRepo.findOne({
+          where: { employee_number: employeeNumber },
+          relations: { user: true },
+        });
+        if (!target?.user) {
+          throw new NotFoundException(
+            `No user with employee number ${employeeNumber}`,
+          );
+        }
+
+        const clean = this.compactRow(payload);
+        const { profile, ...top } = clean;
+        const dto = await this.validateRow(UpdateUserDto, top);
+        if (profile !== undefined) {
+          dto.profile = await this.validateRow(CreateUserProfileDto, profile);
+        }
+
+        assertDevActivityBotChangeAllowed(actorRoles, dto.profile);
+        assertDevtoolsChangeAllowed(actorRoles, dto.profile);
+
+        if (dto.roles !== undefined) {
+          const same =
+            [...dto.roles].sort().join(',') ===
+            [...target.user.roles].sort().join(',');
+          if (same) delete dto.roles;
+          else if (!actorRoles?.includes(Role.SUPER_ADMIN)) {
+            throw new ForbiddenException('Only a super admin can change roles');
+          }
+        }
+
+        if (Object.keys(dto).length === 0) {
+          results.push({ row, key, ok: true, id: target.user.id, employee_number: employeeNumber });
+          continue;
+        }
+
+        const user = await this.update(target.user.id, dto);
+        results.push({
+          row,
+          key,
+          ok: true,
+          id: user.id,
+          employee_number: employeeNumber,
+        });
+      } catch (error) {
+        results.push({ row, key, ok: false, error: this.bulkErrorMessage(error) });
+      }
+    }
+
+    return this.summarizeBulk(results);
+  }
+
   // ────────────────────────────────────────────────────────────────────────────
   // Lecturas genéricas
   // ────────────────────────────────────────────────────────────────────────────
@@ -448,6 +676,16 @@ export class UsersService {
     return { id, viewPermissions };
   }
 
+  /** Restablece la contraseña a la inicial (la misma de las altas). Los permisos los valida el controlador. */
+  async resetPasswordToDefault(id: string): Promise<void> {
+    const { affected } = await this.repo.update(
+      { id },
+      { passwordHash: await bcrypt.hash(bulkDefaultPassword(), SALT_ROUNDS) },
+    );
+    if (!affected) throw new NotFoundException('User not found');
+    this.resetLogger.log(`Contraseña restablecida a la inicial: user=${id}`);
+  }
+
   async remove(id: string): Promise<void> {
     const { affected } = await this.repo.delete(id);
     if (!affected) throw new NotFoundException('User not found');
@@ -467,6 +705,26 @@ export class UsersService {
       .where('user.isActive = :isActive', { isActive: true })
       // .andWhere('profile.employee_number IS NOT NULL')
       .getMany();
+  }
+
+  /** Recorre todas las páginas de `filter` (exportaciones y plantilla de edición). */
+  async findAllFiltered(
+    queryDto: QueryFiltersDto,
+    maxItems = 5000,
+  ): Promise<User[]> {
+    const limit = 200;
+    const all: User[] = [];
+    for (let page = 1; ; page++) {
+      const res = await this.filter({ ...queryDto, page, limit });
+      all.push(...res.items);
+      if (
+        page >= res.meta.totalPages ||
+        !res.items.length ||
+        all.length >= maxItems
+      ) {
+        return all.slice(0, maxItems);
+      }
+    }
   }
 
   async filter(queryDto: QueryFiltersDto) {

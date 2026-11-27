@@ -15,6 +15,7 @@ import { LessThan, Repository } from 'typeorm';
 import { DevicesRegistry } from '../devices/devices.registry';
 import { HandshakeCapture, HandshakeStatus } from './entities/handshake-capture.entity';
 import { HandshakeFailDto, HandshakeResultDto } from './dto/handshake-result.dto';
+import type { PingEffect } from './dto/ping.dto';
 
 /** Tiempo máximo que se espera la respuesta del dispositivo. */
 export const HANDSHAKE_TIMEOUT_MS = 20_000;
@@ -124,7 +125,7 @@ export class HandshakesService implements OnModuleInit {
    * Prueba de conexión: avisa al dispositivo (que muestra una animación) y espera su ack.
    * No toma captura, no escribe en BD y no exige clock-in; solo que el NIO esté conectado.
    */
-  async ping(adminId: string, targetUserId: string) {
+  async ping(adminId: string, targetUserId: string, effect: PingEffect = 'stars') {
     const now = Date.now();
     const key = `${adminId}:${targetUserId}`;
     if (now - (this.lastPing.get(key) ?? 0) < PING_COOLDOWN_MS) {
@@ -146,14 +147,14 @@ export class HandshakesService implements OnModuleInit {
     const { delivered } = await this.registry.requestAck(
       presence.deviceId,
       PING_REQUEST_EVENT,
-      { pingId, sentAt: new Date(sentAt).toISOString() },
+      { pingId, sentAt: new Date(sentAt).toISOString(), effect },
       PING_TIMEOUT_MS,
     );
     if (!delivered) throw new GatewayTimeoutException('El dispositivo no respondió a tiempo.');
 
     const rttMs = Date.now() - sentAt;
-    this.log.log(`ping ${pingId} → user ${targetUserId} device ${presence.deviceId} ${rttMs}ms`);
-    return { ok: true, pingId, targetUserId, deviceId: presence.deviceId, rttMs };
+    this.log.log(`ping ${pingId} (${effect}) → user ${targetUserId} device ${presence.deviceId} ${rttMs}ms`);
+    return { ok: true, pingId, targetUserId, deviceId: presence.deviceId, rttMs, effect };
   }
 
   /** El dispositivo entrega captura y actividad. Solo el propio usuario objetivo. */

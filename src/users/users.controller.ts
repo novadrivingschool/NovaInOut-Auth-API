@@ -21,6 +21,12 @@ import {
   Post,
   Put,
   Req,
+  Query,
+  ParseEnumPipe,
+  StreamableFile,
+  BadRequestException,
+  UploadedFile,
+  UseInterceptors,
   NotFoundException,
   UseGuards,
   ForbiddenException,
@@ -36,11 +42,22 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { RequireView, SuperAdminAlways } from '../auth/decorators/require-view.decorator';
 import { ViewAccessGuard } from '../auth/guards/view-access.guard';
 import { CreateUserDto } from './dto/create-user.dto';
+import { BulkReportDto, BulkTemplateDto, BulkUsersDto } from './dto/bulk-users.dto';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { UsersExcelService } from './bulk/users-excel.service';
+import {
+  BULK_MAX_FILE_BYTES,
+  parseBulkSheet,
+  type BulkMode,
+} from './bulk/bulk-columns';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { QueryFiltersDto } from './dto/query-filters.dto';
 import { assertDevActivityBotChangeAllowed } from './dev-activity-bot.policy';
 import { assertDevtoolsChangeAllowed } from './devtools.policy';
 // import { Public } from '../auth/decorators/public.decorator'; // Usa esto si alguna ruta debe ser pública
+
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 @ApiTags('users')
 @ApiBearerAuth() // 👈 Swagger mostrará que requiere Bearer token (guard global ya lo exige)
@@ -49,7 +66,17 @@ import { assertDevtoolsChangeAllowed } from './devtools.policy';
 @UseGuards(ViewAccessGuard)
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly excelService: UsersExcelService,
+  ) {}
+
+  private xlsx(buffer: Buffer, filename: string): StreamableFile {
+    return new StreamableFile(buffer, {
+      type: XLSX_MIME,
+      disposition: `attachment; filename="${filename}"`,
+    });
+  }
 
   /** Asignar o cambiar roles (p. ej. a super_admin) es solo de super_admin: evita la auto-escalada. */
   private assertRolesChangeAllowed(
@@ -103,6 +130,139 @@ export class UsersController {
     assertDevtoolsChangeAllowed(req?.user?.roles, dto.profile);
     this.assertRolesChangeAllowed(req?.user?.roles, dto.roles);
     return this.usersService.create(dto);
+  }
+
+  /** Plantilla .xlsx: vacía para altas; precargada con los usuarios filtrados para ediciones. */
+  @Post('bulk/template')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequireView('users')
+  @UseGuards(RolesGuard)
+  @HttpCode(200)
+  @ApiBody({ type: BulkTemplateDto })
+  async bulkTemplate(
+    @Body() dto: BulkTemplateDto,
+    @Req() req?: { user?: { roles?: string[] } },
+  ): Promise<StreamableFile> {
+    const isSuperAdmin = !!req?.user?.roles?.includes(Role.SUPER_ADMIN);
+    if (dto.mode === 'create') {
+      return this.xlsx(
+        await this.excelService.createTemplate(isSuperAdmin),
+        'nova-users-create-template.xlsx',
+      );
+    }
+    const users = await this.usersService.findAllFiltered(dto.filter ?? {});
+    if (!users.length) {
+      throw new BadRequestException(
+        'There are no users to edit with the current filters.',
+      );
+    }
+    return this.xlsx(
+      await this.excelService.updateTemplate(users, isSuperAdmin),
+      'nova-users-edit-template.xlsx',
+    );
+  }
+
+  /**
+   * Lee y valida el .xlsx subido SIN guardar nada: devuelve las filas normalizadas y sus errores
+   * para que el front las muestre y luego las envíe por lotes a `POST/PATCH /users/bulk`.
+   */
+  @Post('bulk/parse')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequireView('users')
+  @UseGuards(RolesGuard)
+  @HttpCode(200)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: BULK_MAX_FILE_BYTES, files: 1 },
+    }),
+  )
+  async bulkParse(
+    @Query('mode', new ParseEnumPipe(['create', 'update'])) mode: BulkMode,
+    @UploadedFile() file?: Express.Multer.File,
+    @Req() req?: { user?: { roles?: string[] } },
+  ) {
+    if (!file) throw new BadRequestException('Attach the .xlsx file in the "file" field');
+    // Un .xlsx es un zip: debe empezar por "PK". La extensión sola no prueba nada.
+    const isZip = file.buffer?.length > 4 && file.buffer[0] === 0x50 && file.buffer[1] === 0x4b;
+    if (!file.originalname.toLowerCase().endsWith('.xlsx') || !isZip) {
+      throw new BadRequestException('Only .xlsx files are supported');
+    }
+    const sheet = await this.excelService.readSheet(file.buffer);
+    return parseBulkSheet(
+      mode,
+      sheet,
+      !!req?.user?.roles?.includes(Role.SUPER_ADMIN),
+    );
+  }
+
+  /** Resultado de una carga masiva en .xlsx. */
+  @Post('bulk/report')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequireView('users')
+  @UseGuards(RolesGuard)
+  @HttpCode(200)
+  @ApiBody({ type: BulkReportDto })
+  async bulkReport(@Body() dto: BulkReportDto): Promise<StreamableFile> {
+    // Se reconstruye cada fila con tipos conocidos: el cliente no controla el contenido de las celdas.
+    const results = dto.results.map((r) => ({
+      row: Number.isFinite(Number(r.row)) ? Number(r.row) : 0,
+      key: String(r.key ?? '').slice(0, 200),
+      ok: r.ok === true,
+      employee_number: r.employee_number ? String(r.employee_number).slice(0, 50) : undefined,
+      error: r.error ? String(r.error).slice(0, 500) : undefined,
+    }));
+    return this.xlsx(
+      await this.excelService.resultReport(results),
+      'nova-users-bulk-results.xlsx',
+    );
+  }
+
+  /** Reporte de usuarios en .xlsx con los mismos filtros del listado (sin paginar). */
+  @Post('export')
+  @HttpCode(200)
+  async exportUsers(
+    @Body(new ValidationPipe({ transform: true })) filters: QueryFiltersDto,
+  ): Promise<StreamableFile> {
+    const users = await this.usersService.findAllFiltered(filters);
+    const summary = [
+      `Status: ${filters.isActive === undefined ? 'All' : filters.isActive ? 'Active' : 'Inactive'}`,
+      `Roles: ${filters.roles?.length ? filters.roles.join(', ') : 'All'}`,
+      `Search: ${filters.search?.trim() || '-'}`,
+    ];
+    return this.xlsx(
+      await this.excelService.usersReport(users, summary),
+      'nova-users.xlsx',
+    );
+  }
+
+  /** Alta masiva: cada fila es independiente; la respuesta trae el resultado por fila. */
+  @Post('bulk')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequireView('users')
+  @UseGuards(RolesGuard)
+  @HttpCode(200)
+  @ApiBody({ type: BulkUsersDto })
+  @ApiOkResponse({ description: 'Resultado por fila (total, succeeded, failed, results)' })
+  bulkCreate(
+    @Body() dto: BulkUsersDto,
+    @Req() req?: { user?: { roles?: string[] } },
+  ) {
+    return this.usersService.bulkCreate(dto.rows, req?.user?.roles);
+  }
+
+  /** Edición masiva por `employee_number`. Declarada antes de `PATCH :id` para no chocar con la ruta. */
+  @Patch('bulk')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequireView('users')
+  @UseGuards(RolesGuard)
+  @HttpCode(200)
+  @ApiBody({ type: BulkUsersDto })
+  @ApiOkResponse({ description: 'Resultado por fila (total, succeeded, failed, results)' })
+  bulkUpdate(
+    @Body() dto: BulkUsersDto,
+    @Req() req?: { user?: { roles?: string[] } },
+  ) {
+    return this.usersService.bulkUpdate(dto.rows, req?.user?.roles);
   }
 
   @Get()
@@ -207,6 +367,29 @@ export class UsersController {
     // Candado de contraseña deshabilitado (04-nov-2026): ya no se exige el token de desbloqueo.
     // assertUnlocked(req?.user?.userId ?? '', unlockToken);
     return this.usersService.setViewPermissions(id, dto.viewPermissions);
+  }
+
+  /** Restablece la contraseña a la inicial por defecto. Un admin no puede resetear a un super_admin. */
+  @Post(':id/reset-password')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequireView('users')
+  @UseGuards(RolesGuard)
+  @HttpCode(204)
+  @ApiNoContentResponse({ description: 'Contraseña restablecida a la inicial' })
+  @ApiNotFoundResponse({ description: 'Usuario no encontrado' })
+  async resetPassword(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req?: { user?: { roles?: string[] } },
+  ): Promise<void> {
+    const target = await this.usersService.findOne(id);
+    if (!target) throw new NotFoundException('User not found');
+    if (
+      target.roles?.includes(Role.SUPER_ADMIN) &&
+      !req?.user?.roles?.includes(Role.SUPER_ADMIN)
+    ) {
+      throw new ForbiddenException("Only a super admin can reset a super admin's password");
+    }
+    await this.usersService.resetPasswordToDefault(id);
   }
 
   @Delete(':id')

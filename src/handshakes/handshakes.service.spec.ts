@@ -36,6 +36,26 @@ describe('HandshakesService.ping', () => {
     expect(res).toMatchObject({ ok: true, targetUserId: TARGET, deviceId: 'dev-1', rttMs: 42 });
   });
 
+  it('envía el efecto elegido y usa stars por defecto', async () => {
+    const res = await service.ping(ADMIN, TARGET, 'cows');
+    expect(registry.requestAck).toHaveBeenLastCalledWith(
+      'dev-1',
+      PING_REQUEST_EVENT,
+      expect.objectContaining({ effect: 'cows' }),
+      PING_TIMEOUT_MS,
+    );
+    expect(res).toMatchObject({ effect: 'cows' });
+
+    clock += PING_COOLDOWN_MS + 1;
+    await service.ping(ADMIN, TARGET);
+    expect(registry.requestAck).toHaveBeenLastCalledWith(
+      'dev-1',
+      PING_REQUEST_EVENT,
+      expect.objectContaining({ effect: 'stars' }),
+      PING_TIMEOUT_MS,
+    );
+  });
+
   it('responde 409 si el usuario no tiene el NIO conectado', async () => {
     registry.getByUser.mockReturnValue(null);
     await expect(service.ping(ADMIN, TARGET)).rejects.toBeInstanceOf(ConflictException);
