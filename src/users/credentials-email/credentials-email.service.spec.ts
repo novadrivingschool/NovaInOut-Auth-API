@@ -21,7 +21,6 @@ describe('CredentialsEmailService', () => {
     jest.resetAllMocks();
     process.env.EMAIL_SERVICE_URL = 'https://email.test/';
     process.env.EMAIL_SERVICE_API_KEY = 'k';
-    process.env.NIO_WEB_URL = 'https://nio.test';
     process.env.BULK_DEFAULT_PASSWORD = 'default-pass-1';
     (global as any).fetch = fetchMock;
     fetchMock.mockResolvedValue({ ok: true, text: async () => '' });
@@ -49,7 +48,6 @@ describe('CredentialsEmailService', () => {
       recipient: 'jane@example.com',
       employee_number: 'NIOJD000001',
       password: 'default-pass-1',
-      web_url: 'https://nio.test',
     });
   });
 

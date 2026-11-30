@@ -28,7 +28,7 @@ export class CredentialsEmailService {
   constructor(private readonly usersService: UsersService) {}
 
   /** Lee la configuración en cada uso; falla ANTES de tocar contraseñas si falta algo. */
-  private config(): { url: string; apiKey: string; webUrl?: string } {
+  private config(): { url: string; apiKey: string } {
     const url = (process.env.EMAIL_SERVICE_URL ?? '').trim().replace(/\/+$/, '');
     const apiKey = (process.env.EMAIL_SERVICE_API_KEY ?? '').trim();
     if (!url || !apiKey) {
@@ -36,8 +36,7 @@ export class CredentialsEmailService {
         'Email service is not configured (EMAIL_SERVICE_URL / EMAIL_SERVICE_API_KEY)',
       );
     }
-    const webUrl = (process.env.NIO_WEB_URL ?? '').trim() || undefined;
-    return { url, apiKey, webUrl };
+    return { url, apiKey };
   }
 
   private async post(
@@ -95,7 +94,6 @@ export class CredentialsEmailService {
           employee_number: employeeNumber,
           full_name: fullName,
           password: bulkDefaultPassword(),
-          ...(cfg.webUrl ? { web_url: cfg.webUrl } : {}),
           sent_by: sentBy,
         });
         results.push({ ...base, status: 'sent' });
