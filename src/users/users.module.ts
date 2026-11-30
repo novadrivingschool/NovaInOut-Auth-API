@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { UsersService } from './users.service';
 import { UsersExcelService } from './bulk/users-excel.service';
 import { UsersController } from './users.controller';
+import { CredentialsEmailService } from './credentials-email/credentials-email.service';
 import { User } from './entities/user.entity';
 import { UserProfile } from './entities/user-profile.entity';
 import { DevicesModule } from '../devices/devices.module';
@@ -15,7 +16,7 @@ import { DevicesModule } from '../devices/devices.module';
     DevicesModule, // avisar en vivo a la app de escritorio (modo vinculado)
   ],
   controllers: [UsersController],
-  providers: [UsersService, UsersExcelService],
+  providers: [UsersService, UsersExcelService, CredentialsEmailService],
   exports: [UsersService], // útil si luego AuthModule usa UsersService
 })
 export class UsersModule {}

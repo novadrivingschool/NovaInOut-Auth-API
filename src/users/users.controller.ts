@@ -33,6 +33,8 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
+import { CredentialsEmailService } from './credentials-email/credentials-email.service';
+import { SendCredentialsEmailDto } from './credentials-email/credentials-email.dto';
 import { Role, User } from './entities/user.entity';
 import { UpdateViewPermissionsDto } from './dto/update-view-permissions.dto';
 import { UnlockPermissionsDto } from './dto/unlock-permissions.dto';
@@ -69,6 +71,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly excelService: UsersExcelService,
+    private readonly credentialsEmailService: CredentialsEmailService,
   ) {}
 
   private xlsx(buffer: Buffer, filename: string): StreamableFile {
@@ -367,6 +370,26 @@ export class UsersController {
     // Candado de contraseña deshabilitado (04-nov-2026): ya no se exige el token de desbloqueo.
     // assertUnlocked(req?.user?.userId ?? '', unlockToken);
     return this.usersService.setViewPermissions(id, dto.viewPermissions);
+  }
+
+  /**
+   * Restablece la contraseña por defecto y envía por correo employee number + contraseña a los
+   * usuarios indicados (máx. CREDENTIALS_EMAIL_MAX_USERS por petición). Resultado por usuario.
+   * Debe declararse ANTES de `:id/...` para que "credentials-email" no se tome como un id.
+   */
+  @Post('credentials-email')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequireView('users')
+  @UseGuards(RolesGuard)
+  @HttpCode(200)
+  async sendCredentialsEmail(
+    @Body() dto: SendCredentialsEmailDto,
+    @Req() req?: { user?: { userId?: string; roles?: string[] } },
+  ) {
+    return this.credentialsEmailService.send(dto.userIds, {
+      userId: req?.user?.userId,
+      roles: req?.user?.roles,
+    });
   }
 
   /** Restablece la contraseña a la inicial por defecto. Un admin no puede resetear a un super_admin. */

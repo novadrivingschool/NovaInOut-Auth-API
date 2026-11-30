@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { UsersExcelService } from './bulk/users-excel.service';
+import { CredentialsEmailService } from './credentials-email/credentials-email.service';
 import { Role } from './entities/user.entity';
 import { ViewAccessGuard } from '../auth/guards/view-access.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -29,6 +30,7 @@ describe('UsersController', () => {
       providers: [
         { provide: UsersService, useValue: usersServiceMock },
         { provide: UsersExcelService, useValue: {} },
+        { provide: CredentialsEmailService, useValue: { send: jest.fn() } },
       ],
     })
       .overrideGuard(ViewAccessGuard)
