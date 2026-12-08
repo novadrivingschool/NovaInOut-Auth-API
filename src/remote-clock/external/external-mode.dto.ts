@@ -20,3 +20,12 @@ export class ExternalRequestDto extends ExternalHandshakeDto {
   @Length(16, 128)
   nonce: string;
 }
+
+/** Modos que Vout puede asignar a un usuario: "NIO" (independiente) o "NIO + AR VOUT" (vinculado al AR de Vout). */
+export const EXTERNAL_SETTABLE_MODES = ['NIO', 'NIO_AR_VOUT'] as const;
+export type ExternalSettableMode = (typeof EXTERNAL_SETTABLE_MODES)[number];
+
+export class ExternalSetModeDto extends ExternalHandshakeDto {
+  @IsIn(EXTERNAL_SETTABLE_MODES as unknown as string[])
+  mode: ExternalSettableMode;
+}

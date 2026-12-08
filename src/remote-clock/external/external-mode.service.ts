@@ -5,7 +5,9 @@ import { DevicesRegistry } from '../../devices/devices.registry';
 import { User } from '../../users/entities/user.entity';
 import { HANDSHAKE_MESSAGES, LocalHandshakeService } from '../local-handshake.service';
 import { RemoteClockResult, RemoteClockService } from '../remote-clock.service';
-import { ExternalModeAction } from './external-mode.dto';
+import { UsersService } from '../../users/users.service';
+import type { UpdateUserDto } from '../../users/dto/update-user.dto';
+import { ExternalModeAction, ExternalSettableMode } from './external-mode.dto';
 
 export type ArMode = 'NIO_AR' | 'NIO_AR_VOUT' | 'NIO_INDEPENDENT' | 'NIO_VOUT_INDEPENDENT';
 
@@ -33,6 +35,7 @@ export class ExternalModeService {
     private readonly handshake: LocalHandshakeService,
     private readonly remote: RemoteClockService,
     private readonly registry: DevicesRegistry,
+    private readonly usersService: UsersService,
   ) {}
 
   /** Usuario activo dueño de un número externo (o null). */
@@ -68,6 +71,20 @@ export class ExternalModeService {
       connected: !!p,
       onShift: !!p && p.onShift,
     };
+  }
+
+  /**
+   * Vout cambia el modo del usuario (por su número externo). Reutiliza `UsersService.update`: mismas reglas que la
+   * página Users del NIO y mismo aviso en vivo a la app de escritorio (`profile:linked`).
+   *   NIO         → activity_linked=false, use_external_ar=false
+   *   NIO_AR_VOUT → activity_linked=true,  use_external_ar=true
+   */
+  async setMode(external: string, mode: ExternalSettableMode): Promise<{ ok: true; mode: ArMode }> {
+    const user = await this.userByExternal(external);
+    if (!user) throw fail(404, 'NO_NIO_USER', 'No hay un usuario NIO con ese número externo.');
+    const linked = mode === 'NIO_AR_VOUT';
+    await this.usersService.update(user.id, { profile: { activity_linked: linked, use_external_ar: linked } } as unknown as UpdateUserDto);
+    return { ok: true, mode: linked ? 'NIO_AR_VOUT' : 'NIO_INDEPENDENT' };
   }
 
   async issueHandshake(external: string): Promise<{ nonce: string; expires_at: string }> {

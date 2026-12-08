@@ -10,7 +10,8 @@ function build(found: any) {
   const handshake: any = { issue: jest.fn(() => ({ nonce: 'n', expires_at: 'x' })), evaluate: jest.fn(() => null) };
   const remote: any = { requestForExternalMode: jest.fn(async () => ({ ok: true })) };
   const registry: any = { getByUser: jest.fn(() => ({ onShift: true })) };
-  return { svc: new ExternalModeService(users, handshake, remote, registry), handshake, remote, registry };
+  const usersService: any = { update: jest.fn(async () => ({})) };
+  return { svc: new ExternalModeService(users, handshake, remote, registry, usersService), handshake, remote, registry, usersService };
 }
 
 describe('arModeOf', () => {
@@ -43,6 +44,18 @@ describe('ExternalModeService', () => {
     b.handshake.evaluate.mockReturnValue('DESKTOP_APP_NOT_LOCAL');
     await expect(b.svc.request('E1', 'CLOCK_IN', 'n'.repeat(20))).rejects.toMatchObject({ status: 409 });
     expect(b.remote.requestForExternalMode).not.toHaveBeenCalled();
+  });
+  it('setMode: 404 si no hay usuario con ese número externo', async () => {
+    const b = build(null);
+    await expect(b.svc.setMode('E1', 'NIO')).rejects.toMatchObject({ status: 404 });
+    expect(b.usersService.update).not.toHaveBeenCalled();
+  });
+  it('setMode: NIO + AR VOUT enciende ambos flags y NIO los apaga (vía UsersService)', async () => {
+    const b = build(user({}));
+    expect(await b.svc.setMode('E1', 'NIO_AR_VOUT')).toEqual({ ok: true, mode: 'NIO_AR_VOUT' });
+    expect(b.usersService.update).toHaveBeenLastCalledWith('u1', { profile: { activity_linked: true, use_external_ar: true } });
+    expect(await b.svc.setMode('E1', 'NIO')).toEqual({ ok: true, mode: 'NIO_INDEPENDENT' });
+    expect(b.usersService.update).toHaveBeenLastCalledWith('u1', { profile: { activity_linked: false, use_external_ar: false } });
   });
   it('request: handshake ok manda el comando', async () => {
     const b = build(user({ activity_linked: true, use_external_ar: true }));

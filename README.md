@@ -75,6 +75,13 @@ El servidor **no compila nada**: descarga la imagen publicada en GitHub Containe
 > cd ~/NovaInOut
 > DC="docker-compose --env-file auth.env -f auth.yml -p nio-auth"
 > ```
+>
+> Si el servidor tiene **Docker Compose v2** (plugin, `docker compose` sin guion; verificar con `docker compose version`), el atajo es:
+>
+> ```bash
+> cd ~/NovaInOut
+> DC="docker compose --env-file auth.env -f auth.yml -p nio-auth"
+> ```
 
 ### A. Publicar una versión (tu PC) — primera vez y cada actualización
 
@@ -145,7 +152,7 @@ Sustituir la línea `# contenido de nginx.host.conf...` por el contenido real de
 ```bash
 cd ~/NovaInOut
 DC="docker-compose --env-file auth.env -f auth.yml -p nio-auth"
-sed -i 's/^AUTH_IMAGE_TAG=.*/AUTH_IMAGE_TAG=1.0.6/' auth.env     # la versión nueva
+sed -i 's/^AUTH_IMAGE_TAG=.*/AUTH_IMAGE_TAG=1.0.8/' auth.env     # la versión nueva
 $DC pull
 $DC stop; $DC rm -f          # obligatorio en docker-compose v1 (bug ContainerConfig)
 $DC up -d
@@ -154,9 +161,24 @@ $DC ps
 curl -s http://127.0.0.1:5013/health
 ```
 
+**Servidor con Docker Compose v2** (`docker compose`, sin guion):
+
+```bash
+cd ~/NovaInOut
+DC="docker compose --env-file auth.env -f auth.yml -p nio-auth"
+sed -i 's/^AUTH_IMAGE_TAG=.*/AUTH_IMAGE_TAG=1.0.8/' auth.env     # la versión nueva
+$DC pull
+$DC up -d --wait --wait-timeout 60    # recrea el contenedor y espera el healthcheck
+$DC ps
+curl -s http://127.0.0.1:5013/health
+```
+
+En v2 no hace falta `stop` + `rm -f` (el bug `ContainerConfig` es de v1) ni `sleep`. Si la versión de Compose no reconoce `--wait`, usar `$DC up -d` y `sleep 25`.
+
 ### D. Rollback
 
 Poner la versión anterior en `AUTH_IMAGE_TAG` y repetir `pull`, `stop`, `rm -f` y `up -d`. No revierte migraciones ya aplicadas.
+Con Compose v2: poner la versión anterior en `AUTH_IMAGE_TAG`, luego `$DC pull` y `$DC up -d --wait`.
 
 ### Migraciones
 
@@ -173,7 +195,8 @@ Hacerlo **antes** de publicar la versión que las necesita.
 
 | Síntoma | Causa y solución |
 |---|---|
-| `docker: unknown command: docker compose` | Usar `docker-compose` (con guion). |
+| `docker: unknown command: docker compose` | El servidor tiene Compose v1: usar `docker-compose` (con guion). |
+| `docker-compose: command not found` | El servidor tiene Compose v2: usar `docker compose` (sin guion). |
 | `pull` → `denied` | Login con otra cuenta o token sin `read:packages`. Repetir el login con `novadrivingschool`. |
 | `pull` → `manifest unknown` | Esa versión no existe: la Action no terminó o falta `git push origin vX.Y.Z`. |
 | `ContainerConfig` al hacer `up -d` | Hacer `$DC stop; $DC rm -f` antes del `up -d`. |
